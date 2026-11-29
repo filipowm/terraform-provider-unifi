@@ -1552,3 +1552,48 @@ resource "unifi_network" "wg_test" {
 }
 `, name, peerIP, peerPort, peerPublicKey)
 }
+
+// TestAccNetwork_subnetGateway covers issue #197: a gateway other than .1 must reach the
+// controller, read back with its host bits, and a later change back to the default gateway
+// must show up as a diff and be applied.
+func TestAccNetwork_subnetGateway(t *testing.T) {
+	name := acctest.RandomWithPrefix("tfacc")
+	subnet, vlan := pt.GetTestVLAN(t)
+	ones, _ := subnet.Mask.Size()
+	gateway254 := fmt.Sprintf("%s/%d", cidrHostIP(subnet, 254), ones)
+
+	AcceptanceTest(t, AcceptanceTestCase{
+		Steps: []resource.TestStep{
+			{
+				Config: testAccNetworkConfigSubnet(name, gateway254, vlan),
+				Check:  resource.TestCheckResourceAttr("unifi_network.test", "subnet", gateway254),
+			},
+			pt.ImportStep("unifi_network.test"),
+			{
+				// the gateway change (.254 to the default .1) must be planned, not suppressed
+				Config:           testAccNetworkConfigSubnet(name, subnet.String(), vlan),
+				ConfigPlanChecks: pt.CheckResourceActions("unifi_network.test", plancheck.ResourceActionUpdate),
+				Check:            resource.TestCheckResourceAttr("unifi_network.test", "subnet", subnet.String()),
+			},
+			pt.ImportStep("unifi_network.test"),
+		},
+	})
+}
+
+// cidrHostIP returns the IPv4 address at host offset n inside subnet.
+func cidrHostIP(subnet *net.IPNet, n byte) net.IP {
+	ip := append(net.IP(nil), subnet.IP.To4()...)
+	ip[3] += n
+	return ip
+}
+
+func testAccNetworkConfigSubnet(name, subnet string, vlan int) string {
+	return fmt.Sprintf(`
+resource "unifi_network" "test" {
+	name    = "%[1]s"
+	purpose = "corporate"
+	subnet  = "%[2]s"
+	vlan_id = %[3]d
+}
+`, name, subnet, vlan)
+}

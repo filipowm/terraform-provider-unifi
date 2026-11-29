@@ -132,11 +132,13 @@ func ResourceNetwork() *schema.Resource {
 				ValidateFunc: validateVLANID,
 			},
 			"subnet": {
-				Description: "The IPv4 subnet for this network in CIDR notation (e.g., '192.168.1.0/24'). " +
+				Description: "The IPv4 subnet for this network in CIDR notation. The host part is the gateway " +
+					"address: '192.168.1.254/24' gives the network the gateway 192.168.1.254, and a network address " +
+					"such as '192.168.1.0/24' means the default gateway 192.168.1.1. " +
 					"This defines the network's address space and determines the range of IP addresses available for DHCP.",
 				Type:             schema.TypeString,
 				Optional:         true,
-				DiffSuppressFunc: utils.CidrDiffSuppress,
+				DiffSuppressFunc: utils.GatewayCidrDiffSuppress,
 				ValidateFunc:     utils.CidrValidate,
 			},
 			"network_group": {
@@ -905,13 +907,13 @@ func resourceNetworkGetResourceData(d *schema.ResourceData) (*unifi.Network, err
 
 	vpnType, _ := d.Get("vpn_type").(string)
 
-	// For a LAN the `subnet` is the gateway address, so CidrOneBased applies the +1
-	// host offset. A vpn-client's subnet is the tunnel interface address; CidrZeroBased
+	// For a LAN the `subnet` is the gateway address: GatewayCidr keeps an explicit host
+	// address (.254/24) and turns a network address (.0/24) into the default .1. A vpn-client's subnet is the tunnel interface address; CidrZeroBased
 	// canonicalizes it to its network address (host bits drop below /32, which the
 	// CustomizeDiff rejects), so the /32 host address round-trips intact.
 	subnet, _ := d.Get("subnet").(string)
 	purpose, _ := d.Get("purpose").(string)
-	ipSubnet := utils.CidrOneBased(subnet)
+	ipSubnet := utils.GatewayCidr(subnet)
 	if purpose == "vpn-client" {
 		ipSubnet = utils.CidrZeroBased(subnet)
 	}
@@ -1328,7 +1330,7 @@ func resourceNetworkSetResourceData(resp *unifi.Network, d *schema.ResourceData,
 		"name":    resp.Name,
 		"purpose": resp.Purpose,
 		"vlan_id": vlan,
-		"subnet":  utils.CidrZeroBased(resp.IPSubnet),
+		"subnet":  networkSubnetForState(resp),
 
 		"network_group": networkGroup,
 
@@ -1563,4 +1565,13 @@ func getNetworkIDByName(ctx context.Context, client unifi.Client, networkName, s
 		return "", fmt.Errorf("found no networks with name '%s', found: %s", networkName, strings.Join(allNames, ", "))
 	}
 	return idMatchingName, nil
+}
+
+// networkSubnetForState maps the controller's ip_subnet to `subnet`. A vpn-client keeps its
+// /32 tunnel address; a LAN keeps its gateway's host bits unless the gateway is the default .1.
+func networkSubnetForState(resp *unifi.Network) string {
+	if resp.Purpose == "vpn-client" {
+		return utils.CidrZeroBased(resp.IPSubnet)
+	}
+	return utils.GatewayCidrForState(resp.IPSubnet)
 }
