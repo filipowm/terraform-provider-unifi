@@ -151,3 +151,33 @@ func TestResourceNetworkIpV6InterfaceTypeValidatorWired(t *testing.T) {
 	assert.NotNil(t, attr, "ipv6_interface_type attribute must exist")
 	assert.NotNil(t, attr.ValidateFunc, "ipv6_interface_type must keep a ValidateFunc wired")
 }
+
+// TestResourceNetwork_subnetGateway guards the gateway address in `subnet` (issue #197): the
+// host bits of an explicit gateway such as .254 must reach the controller and come back on read,
+// while a network address keeps its long-standing meaning of "gateway .1".
+func TestResourceNetwork_subnetGateway(t *testing.T) {
+	write := func(t *testing.T, purpose, subnet string) string {
+		t.Helper()
+		d := ResourceNetwork().TestResourceData()
+		require.NoError(t, d.Set("name", "lan"))
+		require.NoError(t, d.Set("purpose", purpose))
+		require.NoError(t, d.Set("subnet", subnet))
+		n, err := resourceNetworkGetResourceData(d)
+		require.NoError(t, err)
+		return n.IPSubnet
+	}
+	read := func(t *testing.T, purpose, ipSubnet string) string {
+		t.Helper()
+		d := ResourceNetwork().TestResourceData()
+		diags := resourceNetworkSetResourceData(&unifi.Network{Name: "lan", Purpose: purpose, IPSubnet: ipSubnet}, d, "default")
+		require.False(t, diags.HasError(), "%v", diags)
+		return d.Get("subnet").(string)
+	}
+
+	assert.Equal(t, "192.168.99.254/24", write(t, "corporate", "192.168.99.254/24"), "explicit gateway must be sent unchanged")
+	assert.Equal(t, "192.168.99.1/24", write(t, "corporate", "192.168.99.0/24"), "network address keeps the default gateway .1")
+	assert.Equal(t, "192.168.99.1/24", write(t, "corporate", "192.168.99.1/24"))
+
+	assert.Equal(t, "192.168.99.254/24", read(t, "corporate", "192.168.99.254/24"), "gateway .254 must not be dropped on read")
+	assert.Equal(t, "192.168.99.0/24", read(t, "corporate", "192.168.99.1/24"), "default gateway reads back as the network address")
+}
