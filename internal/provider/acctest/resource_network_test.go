@@ -1570,8 +1570,10 @@ func TestAccNetwork_subnetGateway(t *testing.T) {
 			},
 			pt.ImportStep("unifi_network.test"),
 			{
-				Config: testAccNetworkConfigSubnet(name, subnet.String(), vlan),
-				Check:  resource.TestCheckResourceAttr("unifi_network.test", "subnet", subnet.String()),
+				// the gateway change (.254 to the default .1) must be planned, not suppressed
+				Config:           testAccNetworkConfigSubnet(name, subnet.String(), vlan),
+				ConfigPlanChecks: pt.CheckResourceActions("unifi_network.test", plancheck.ResourceActionUpdate),
+				Check:            resource.TestCheckResourceAttr("unifi_network.test", "subnet", subnet.String()),
 			},
 			pt.ImportStep("unifi_network.test"),
 		},
