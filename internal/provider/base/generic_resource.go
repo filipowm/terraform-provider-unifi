@@ -23,6 +23,12 @@ type ResourceFunctions struct {
 	// immediate post-create GET may 404). Defaults to false, which preserves
 	// the historical behavior of merging the write echo for all resources.
 	ReadAfterWrite bool
+
+	// ReadBeforeCreate, when true, reads the existing resource before the first
+	// write and lets a CreatePreparer model fill attributes the configuration
+	// leaves unset. Site-singleton settings always exist, so this adopts their
+	// current values instead of sending Go zero values.
+	ReadBeforeCreate bool
 }
 
 // GenericResource provides common functionality for all resources.
@@ -110,6 +116,22 @@ func (b *GenericResource[T]) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 	site := b.client.ResolveSite(plan)
+
+	if b.Handlers.ReadBeforeCreate && b.Handlers.Read != nil {
+		current, err := b.Handlers.Read(ctx, b.client, site, "")
+		if err != nil {
+			resp.Diagnostics.AddError("Error reading existing settings", err.Error())
+			return
+		}
+		if current != nil {
+			if preparer, ok := any(plan).(CreatePreparer); ok {
+				if diags := preparer.PrepareCreate(ctx, current); diags.HasError() {
+					resp.Diagnostics.Append(diags...)
+					return
+				}
+			}
+		}
+	}
 
 	body, diags := plan.AsUnifiModel(ctx)
 
@@ -201,6 +223,12 @@ func (b *GenericResource[T]) Update(ctx context.Context, req resource.UpdateRequ
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if preparer, ok := any(plan).(UpdatePreparer); ok {
+		if diags := preparer.PrepareUpdate(ctx, state); diags.HasError() {
+			resp.Diagnostics.Append(diags...)
+			return
+		}
 	}
 	body, diags := plan.AsUnifiModel(ctx)
 	if diags.HasError() {
