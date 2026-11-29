@@ -36,6 +36,22 @@ type ResourceModel interface {
 	AsUnifiModel(context.Context) (interface{}, diag.Diagnostics)
 }
 
+// UpdatePreparer lets a model fold prior state into a plan before the plan is
+// converted for the API. The framework leaves Optional+Computed attributes
+// unknown when the configuration does not determine them; convert such values
+// from the prior state rather than letting ValueBool and friends return zero.
+type UpdatePreparer interface {
+	PrepareUpdate(context.Context, ResourceModel) diag.Diagnostics
+}
+
+// CreatePreparer lets a model adopt values from an existing resource before the
+// first write. Site-singleton settings already exist on the controller, so an
+// attribute the configuration omits must keep the controller value instead of
+// falling back to the Go zero value.
+type CreatePreparer interface {
+	PrepareCreate(context.Context, interface{}) diag.Diagnostics
+}
+
 // ResourceModel defines the interface that all setting models must implement.
 type DatasourceModel interface {
 	SiteAware
