@@ -825,12 +825,24 @@ func (d *guestAccessModel) Merge(ctx context.Context, unifiModel interface{}) di
 		d.RestrictedDNSServers = ut.EmptyList(types.StringType)
 	}
 
+	// A file the controller isn't showing reads back as no file, so a configured logo or background image whose
+	// flag is off (set outside Terraform, or by provider versions that never set it) plans an update that turns it
+	// on, instead of a quiet no-op.
+	logoFileID := model.PortalCustomizedLogoFilename
+	if !model.PortalCustomizedLogoEnabled {
+		logoFileID = ""
+	}
+	bgImageFileID := model.PortalCustomizedBgImageFilename
+	if model.PortalCustomizedBgType == "image" && !model.PortalCustomizedBgImageEnabled {
+		bgImageFileID = ""
+	}
+
 	languages, diags := types.ListValueFrom(ctx, types.StringType, model.PortalCustomizedLanguages)
 	customizations := &portalCustomizationModel{
 		Customized:             types.BoolValue(model.PortalCustomized),
 		AuthenticationText:     types.StringValue(model.PortalCustomizedAuthenticationText),
 		BgColor:                types.StringValue(model.PortalCustomizedBgColor),
-		BgImageFileID:          types.StringValue(model.PortalCustomizedBgImageFilename),
+		BgImageFileID:          types.StringValue(bgImageFileID),
 		BgImageTile:            types.BoolValue(model.PortalCustomizedBgImageTile),
 		BgType:                 types.StringValue(model.PortalCustomizedBgType),
 		BoxColor:               types.StringValue(model.PortalCustomizedBoxColor),
@@ -843,7 +855,7 @@ func (d *guestAccessModel) Merge(ctx context.Context, unifiModel interface{}) di
 		ButtonTextColor:        types.StringValue(model.PortalCustomizedButtonTextColor),
 		Languages:              languages,
 		LinkColor:              types.StringValue(model.PortalCustomizedLinkColor),
-		LogoFileID:             types.StringValue(model.PortalCustomizedLogoFilename),
+		LogoFileID:             types.StringValue(logoFileID),
 		LogoPosition:           types.StringValue(model.PortalCustomizedLogoPosition),
 		LogoSize:               types.Int32Value(int32(model.PortalCustomizedLogoSize)),
 		SuccessText:            types.StringValue(model.PortalCustomizedSuccessText),
