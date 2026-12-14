@@ -498,6 +498,9 @@ func (d *guestAccessModel) AsUnifiModel(ctx context.Context) (interface{}, diag.
 		model.PortalCustomizedLanguages = languages
 		model.PortalCustomizedLinkColor = portalCustomization.LinkColor.ValueString()
 		model.PortalCustomizedLogoFilename = portalCustomization.LogoFileID.ValueString()
+		// The controller shows the logo only when portal_customized_logo_enabled is true, as its own Landing Page
+		// designer sets it beside the file; without it every apply turned the logo off.
+		model.PortalCustomizedLogoEnabled = model.PortalCustomizedLogoFilename != ""
 		model.PortalCustomizedLogoPosition = portalCustomization.LogoPosition.ValueString()
 		model.PortalCustomizedLogoSize = int(portalCustomization.LogoSize.ValueInt32())
 		model.PortalCustomizedSuccessText = portalCustomization.SuccessText.ValueString()
@@ -1325,7 +1328,7 @@ func (g *guestAccessResource) Schema(_ context.Context, _ resource.SchemaRequest
 						},
 					},
 					"logo_file_id": schema.StringAttribute{
-						MarkdownDescription: "ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it.",
+						MarkdownDescription: "ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it. Setting it also enables the logo on the portal (`portal_customized_logo_enabled`); leaving it empty disables it.",
 						Optional:            true,
 						Computed:            true,
 					},
