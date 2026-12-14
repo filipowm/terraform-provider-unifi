@@ -1331,7 +1331,7 @@ func (g *guestAccessResource) Schema(_ context.Context, _ resource.SchemaRequest
 						},
 					},
 					"logo_file_id": schema.StringAttribute{
-						MarkdownDescription: "ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it. Setting it also enables the logo on the portal (`portal_customized_logo_enabled`); leaving it empty disables it.",
+						MarkdownDescription: "ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it. Setting it also enables the logo on the portal (`portal_customized_logo_enabled`); set it to an empty string (`\"\"`) to disable the logo.",
 						Optional:            true,
 						Computed:            true,
 					},
