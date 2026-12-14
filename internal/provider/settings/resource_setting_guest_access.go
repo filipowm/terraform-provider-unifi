@@ -487,6 +487,9 @@ func (d *guestAccessModel) AsUnifiModel(ctx context.Context) (interface{}, diag.
 		model.PortalCustomizedBgImageFilename = portalCustomization.BgImageFileID.ValueString()
 		model.PortalCustomizedBgImageTile = portalCustomization.BgImageTile.ValueBool()
 		model.PortalCustomizedBgType = portalCustomization.BgType.ValueString()
+		// The controller uses a background image only when portal_customized_bg_image_enabled is true, as its own
+		// Landing Page designer sets it for an image background with a file.
+		model.PortalCustomizedBgImageEnabled = model.PortalCustomizedBgType == "image" && model.PortalCustomizedBgImageFilename != ""
 		model.PortalCustomizedBoxColor = portalCustomization.BoxColor.ValueString()
 		model.PortalCustomizedBoxLinkColor = portalCustomization.BoxLinkColor.ValueString()
 		model.PortalCustomizedBoxOpacity = int(portalCustomization.BoxOpacity.ValueInt32())
