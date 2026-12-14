@@ -298,7 +298,7 @@ Optional:
 - `customized` (Boolean) Whether the portal is customized.
 - `languages` (List of String) List of enabled languages for the portal.
 - `link_color` (String) Color for links in the portal. Must be a valid hex color code (e.g., #FFF or #FFFFFF).
-- `logo_file_id` (String) ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it.
+- `logo_file_id` (String) ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it. Setting it also enables the logo on the portal (`portal_customized_logo_enabled`); set it to an empty string (`""`) to disable the logo.
 - `logo_position` (String) Position of the logo in the portal. Valid values are: left, center, right.
 - `logo_size` (Number) Size of the logo in pixels.
 - `success_text` (String) Text displayed after successful authentication.

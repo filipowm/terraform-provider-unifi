@@ -487,6 +487,9 @@ func (d *guestAccessModel) AsUnifiModel(ctx context.Context) (interface{}, diag.
 		model.PortalCustomizedBgImageFilename = portalCustomization.BgImageFileID.ValueString()
 		model.PortalCustomizedBgImageTile = portalCustomization.BgImageTile.ValueBool()
 		model.PortalCustomizedBgType = portalCustomization.BgType.ValueString()
+		// The controller uses a background image only when portal_customized_bg_image_enabled is true, as its own
+		// Landing Page designer sets it for an image background with a file.
+		model.PortalCustomizedBgImageEnabled = model.PortalCustomizedBgType == "image" && model.PortalCustomizedBgImageFilename != ""
 		model.PortalCustomizedBoxColor = portalCustomization.BoxColor.ValueString()
 		model.PortalCustomizedBoxLinkColor = portalCustomization.BoxLinkColor.ValueString()
 		model.PortalCustomizedBoxOpacity = int(portalCustomization.BoxOpacity.ValueInt32())
@@ -498,6 +501,9 @@ func (d *guestAccessModel) AsUnifiModel(ctx context.Context) (interface{}, diag.
 		model.PortalCustomizedLanguages = languages
 		model.PortalCustomizedLinkColor = portalCustomization.LinkColor.ValueString()
 		model.PortalCustomizedLogoFilename = portalCustomization.LogoFileID.ValueString()
+		// The controller shows the logo only when portal_customized_logo_enabled is true, as its own Landing Page
+		// designer sets it beside the file; without it every apply turned the logo off.
+		model.PortalCustomizedLogoEnabled = model.PortalCustomizedLogoFilename != ""
 		model.PortalCustomizedLogoPosition = portalCustomization.LogoPosition.ValueString()
 		model.PortalCustomizedLogoSize = int(portalCustomization.LogoSize.ValueInt32())
 		model.PortalCustomizedSuccessText = portalCustomization.SuccessText.ValueString()
@@ -819,12 +825,24 @@ func (d *guestAccessModel) Merge(ctx context.Context, unifiModel interface{}) di
 		d.RestrictedDNSServers = ut.EmptyList(types.StringType)
 	}
 
+	// A file the controller isn't showing reads back as no file, so a configured logo or background image whose
+	// flag is off (set outside Terraform, or by provider versions that never set it) plans an update that turns it
+	// on, instead of a quiet no-op.
+	logoFileID := model.PortalCustomizedLogoFilename
+	if !model.PortalCustomizedLogoEnabled {
+		logoFileID = ""
+	}
+	bgImageFileID := model.PortalCustomizedBgImageFilename
+	if model.PortalCustomizedBgType == "image" && !model.PortalCustomizedBgImageEnabled {
+		bgImageFileID = ""
+	}
+
 	languages, diags := types.ListValueFrom(ctx, types.StringType, model.PortalCustomizedLanguages)
 	customizations := &portalCustomizationModel{
 		Customized:             types.BoolValue(model.PortalCustomized),
 		AuthenticationText:     types.StringValue(model.PortalCustomizedAuthenticationText),
 		BgColor:                types.StringValue(model.PortalCustomizedBgColor),
-		BgImageFileID:          types.StringValue(model.PortalCustomizedBgImageFilename),
+		BgImageFileID:          types.StringValue(bgImageFileID),
 		BgImageTile:            types.BoolValue(model.PortalCustomizedBgImageTile),
 		BgType:                 types.StringValue(model.PortalCustomizedBgType),
 		BoxColor:               types.StringValue(model.PortalCustomizedBoxColor),
@@ -837,7 +855,7 @@ func (d *guestAccessModel) Merge(ctx context.Context, unifiModel interface{}) di
 		ButtonTextColor:        types.StringValue(model.PortalCustomizedButtonTextColor),
 		Languages:              languages,
 		LinkColor:              types.StringValue(model.PortalCustomizedLinkColor),
-		LogoFileID:             types.StringValue(model.PortalCustomizedLogoFilename),
+		LogoFileID:             types.StringValue(logoFileID),
 		LogoPosition:           types.StringValue(model.PortalCustomizedLogoPosition),
 		LogoSize:               types.Int32Value(int32(model.PortalCustomizedLogoSize)),
 		SuccessText:            types.StringValue(model.PortalCustomizedSuccessText),
@@ -1325,7 +1343,7 @@ func (g *guestAccessResource) Schema(_ context.Context, _ resource.SchemaRequest
 						},
 					},
 					"logo_file_id": schema.StringAttribute{
-						MarkdownDescription: "ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it.",
+						MarkdownDescription: "ID of the logo image portal file. File must exist in controller, use `unifi_portal_file` to manage it. Setting it also enables the logo on the portal (`portal_customized_logo_enabled`); set it to an empty string (`\"\"`) to disable the logo.",
 						Optional:            true,
 						Computed:            true,
 					},
