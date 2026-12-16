@@ -27,6 +27,7 @@ Each rule can be configured with source IP restrictions, protocol selection, and
 
 ### Optional
 
+- `destination_ips` (Block List) The destination IP per WAN interface, used with `port_forward_interface` `all`. When not set, UniFi's own value is kept. (see [below for nested schema](#nestedblock--destination_ips))
 - `dst_port` (String) The external port(s) that will be forwarded. Can be a single port (e.g., '80') or a port range (e.g., '8080:8090').
 - `enabled` (Boolean, Deprecated) Specifies whether the port forwarding rule is enabled or not. Defaults to `true`. This will attribute will be removed in a future release. Instead of disabling a port forwarding rule you can remove it from your configuration.
 - `fwd_ip` (String) The internal IPv4 address of the device or service that will receive the forwarded traffic (e.g., '192.168.1.100').
@@ -37,6 +38,7 @@ Each rule can be configured with source IP restrictions, protocol selection, and
   * `wan` - Primary WAN interface
   * `wan2` - Secondary WAN interface
   * `both` - Both WAN interfaces
+  * `all` - All WAN interfaces, each with its own destination IP in `destination_ips`
 - `protocol` (String) The network protocol(s) this rule applies to. Valid values are:
   * `tcp_udp` - Both TCP and UDP (default)
   * `tcp` - TCP only
@@ -47,3 +49,14 @@ Each rule can be configured with source IP restrictions, protocol selection, and
 ### Read-Only
 
 - `id` (String) The unique identifier of the port forwarding rule in the UniFi controller.
+
+<a id="nestedblock--destination_ips"></a>
+### Nested Schema for `destination_ips`
+
+Required:
+
+- `interface` (String) The WAN interface, e.g. `wan` or `wan2`.
+
+Optional:
+
+- `destination_ip` (String) The destination IP on that interface, or `any`. Defaults to `any`.
