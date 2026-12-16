@@ -44,6 +44,9 @@ func TestRsyslogdRemoteServerValidator(t *testing.T) {
 		"enabled, remote with all":        {map[string]tftypes.Value{"enabled": b(true), "ip": s("10.0.0.5"), "log_all_contents": b(true)}, false},
 		"enabled, remote without ip":      {map[string]tftypes.Value{"enabled": b(true), "log_all_contents": b(true)}, true},
 		"enabled, remote without content": {map[string]tftypes.Value{"enabled": b(true), "ip": s("10.0.0.5")}, true},
+		"enabled, remote, all false":      {map[string]tftypes.Value{"enabled": b(true), "ip": s("10.0.0.5"), "log_all_contents": b(false)}, true},
+		"enabled, remote, all unknown":    {map[string]tftypes.Value{"enabled": b(true), "ip": s("10.0.0.5"), "log_all_contents": tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue)}, false},
+		"enabled, all unknown, no ip":     {map[string]tftypes.Value{"enabled": b(true), "log_all_contents": tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

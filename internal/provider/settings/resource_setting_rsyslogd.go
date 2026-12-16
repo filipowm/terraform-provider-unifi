@@ -202,7 +202,8 @@ func (v rsyslogdRemoteServerValidator) ValidateResource(ctx context.Context, req
 		resp.Diagnostics.AddAttributeError(path.Root("ip"), "Missing remote syslog server",
 			"ip must be set when enabled is true and this_controller is not true.")
 	}
-	if m.Contents.IsNull() && (m.LogAllContents.IsNull() || !m.LogAllContents.ValueBool()) {
+	// An unknown log_all_contents may still resolve to true, so the contents check waits for it.
+	if m.Contents.IsNull() && !m.LogAllContents.IsUnknown() && !m.LogAllContents.ValueBool() {
 		resp.Diagnostics.AddAttributeError(path.Root("contents"), "Missing remote syslog contents",
 			"contents or log_all_contents must be set when enabled is true and this_controller is not true.")
 	}
