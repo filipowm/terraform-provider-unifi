@@ -116,11 +116,13 @@ func ResourceNetwork() *schema.Resource {
 					"* `wan` - External network connection (WAN uplink)\n" +
 					"* `vlan-only` - VLAN network without DHCP services\n" +
 					"* `vpn-client` - Site-to-site VPN client connection (see the `vpn_type` and " +
-					"`wireguard_client_*` arguments to configure a WireGuard VPN client)",
+					"`wireguard_client_*` arguments to configure a WireGuard VPN client)\n" +
+					"* `remote-user-vpn` - VPN server for remote users (`vpn_type` `wireguard-server`; its peers are " +
+					"`unifi_wireguard_peer` resources)",
 				Type:         schema.TypeString,
 				Required:     true,
 				ForceNew:     true,
-				ValidateFunc: validation.StringInSlice([]string{"corporate", "guest", "wan", "vlan-only", "vpn-client"}, false),
+				ValidateFunc: validation.StringInSlice([]string{"corporate", "guest", "wan", "vlan-only", "vpn-client", "remote-user-vpn"}, false),
 			},
 			"vlan_id": {
 				Description: "The VLAN ID for this network. Valid range is 0-4096. Common uses:\n" +
@@ -729,7 +731,32 @@ func ResourceNetwork() *schema.Resource {
 					"e.g. `10.0.0.2/32`) and `dhcp_dns` (interface DNS); the controller rejects the create without them.",
 				Type:         schema.TypeString,
 				Optional:     true,
-				ValidateFunc: validation.StringInSlice([]string{"wireguard-client"}, false),
+				ValidateFunc: validation.StringInSlice([]string{"wireguard-client", "wireguard-server"}, false),
+			},
+			"local_port": {
+				Description: "The UDP port the WireGuard server listens on (e.g. 51820). Only applicable when `vpn_type` " +
+					"is 'wireguard-server'.",
+				Type:         schema.TypeInt,
+				Optional:     true,
+				ValidateFunc: validation.IsPortNumber,
+			},
+			"wireguard_local_wan_ip": {
+				Description: "The WAN address the WireGuard server listens on: `any` or an IPv4 address. Only applicable " +
+					"when `vpn_type` is 'wireguard-server'.",
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
+				ValidateFunc: validation.Any(
+					validation.StringInSlice([]string{"any"}, false),
+					validation.IsIPv4Address,
+				),
+			},
+			"vpn_client_configuration_remote_ip_override": {
+				Description: "The host name or address put in the configuration files of the WireGuard server's peers " +
+					"in place of the WAN address (e.g. `vpn.example.com`). Empty: the WAN address is used. Only " +
+					"applicable when `vpn_type` is 'wireguard-server'.",
+				Type:     schema.TypeString,
+				Optional: true,
 			},
 			"wireguard_interface": {
 				Description: "The WAN interface the WireGuard tunnel egresses from. One of `wan` or `wan2`. " +
@@ -842,7 +869,7 @@ func resourceNetworkCreate(ctx context.Context, d *schema.ResourceData, meta int
 	// controller keeps the one it already has).
 	vpnType, _ := d.Get("vpn_type").(string)
 	privateKey, _ := d.Get("x_wireguard_private_key").(string)
-	if vpnType == "wireguard-client" && privateKey == "" {
+	if (vpnType == "wireguard-client" || vpnType == "wireguard-server") && privateKey == "" {
 		key, err := generateWireguardPrivateKey()
 		if err != nil {
 			return diag.FromErr(fmt.Errorf("unable to generate WireGuard private key: %w", err))
@@ -985,6 +1012,13 @@ func resourceNetworkGetResourceData(d *schema.ResourceData) (*unifi.Network, err
 	n.IPV6InterfaceType, _ = d.Get("ipv6_interface_type").(string)
 	n.IPV6Subnet, _ = d.Get("ipv6_static_subnet").(string)
 	n.IPV6PDInterface, _ = d.Get("ipv6_pd_interface").(string)
+
+	// A WireGuard server network has no network group and no IPv6 interface type: the schema defaults ("LAN",
+	// "none") are only for state, so they are not sent (omitempty drops the empty values).
+	if n.Purpose == "remote-user-vpn" {
+		n.NetworkGroup = ""
+		n.IPV6InterfaceType = ""
+	}
 	n.IPV6PDPrefixid, _ = d.Get("ipv6_pd_prefixid").(string)
 	n.IPV6PDStart, _ = d.Get("ipv6_pd_start").(string)
 	n.IPV6PDStop, _ = d.Get("ipv6_pd_stop").(string)
@@ -1021,6 +1055,11 @@ func resourceNetworkGetResourceData(d *schema.ResourceData) (*unifi.Network, err
 	n.WireguardClientPresharedKey, _ = d.Get("wireguard_client_preshared_key").(string)
 	n.WireguardClientPresharedKeyEnabled, _ = d.Get("wireguard_client_preshared_key_enabled").(bool)
 	n.XWireguardPrivateKey, _ = d.Get("x_wireguard_private_key").(string)
+	// WireGuard VPN server (purpose = "remote-user-vpn", vpn_type = "wireguard-server").
+	n.LocalPort, _ = d.Get("local_port").(int)
+	n.WireguardLocalWANIP, _ = d.Get("wireguard_local_wan_ip").(string)
+	n.VPNClientConfigurationRemoteIPOverride, _ = d.Get("vpn_client_configuration_remote_ip_override").(string)
+	n.VPNClientConfigurationRemoteIPOverrideEnabled = n.VPNClientConfigurationRemoteIPOverride != ""
 	n.VPNClientDefaultRoute, _ = d.Get("vpn_client_default_route").(bool)
 	n.VPNClientPullDNS, _ = d.Get("vpn_client_pull_dns").(bool)
 
@@ -1057,7 +1096,30 @@ func customizeNetworkVPNClient(_ context.Context, d *schema.ResourceDiff, _ inte
 		"wireguard_client_peer_port", "uid_vpn_custom_routing",
 	}
 
+	// Every field that only belongs on a remote-user-vpn (WireGuard server) network.
+	serverFields := []string{"local_port", "wireguard_local_wan_ip", "vpn_client_configuration_remote_ip_override"}
+
 	purpose, _ := d.Get("purpose").(string)
+	if purpose == "remote-user-vpn" {
+		for _, k := range []string{"wireguard_client_mode", "wireguard_client_peer_ip", "wireguard_client_peer_public_key",
+			"wireguard_client_preshared_key", "wireguard_client_peer_port", "uid_vpn_custom_routing"} {
+			if utils.IsRawConfigSet(raw, k) {
+				return fmt.Errorf("%q is only valid when purpose = %q", k, "vpn-client")
+			}
+		}
+		if vpnType, _ := d.Get("vpn_type").(string); vpnType != "wireguard-server" {
+			return fmt.Errorf("%q is required when purpose = %q (only %q is supported)", "vpn_type", "remote-user-vpn", "wireguard-server")
+		}
+		if !utils.IsRawConfigSet(raw, "subnet") {
+			return fmt.Errorf("%q (the VPN's address range, e.g. 192.168.10.1/24) is required for a wireguard-server network", "subnet")
+		}
+		return nil
+	}
+	for _, k := range serverFields {
+		if utils.IsRawConfigSet(raw, k) {
+			return fmt.Errorf("%q is only valid when purpose = %q", k, "remote-user-vpn")
+		}
+	}
 	if purpose != "vpn-client" {
 		for _, k := range vpnFields {
 			if utils.IsRawConfigSet(raw, k) {
@@ -1299,12 +1361,12 @@ func resourceNetworkSetResourceData(resp *unifi.Network, d *schema.ResourceData,
 	}
 
 	networkGroup := resp.NetworkGroup
-	if resp.Purpose == "wan" && networkGroup == "" {
+	if (resp.Purpose == "wan" || resp.Purpose == "remote-user-vpn") && networkGroup == "" {
 		networkGroup = "LAN"
 	}
 
 	ipv6InterfaceType := resp.IPV6InterfaceType
-	if resp.Purpose == "wan" && ipv6InterfaceType == "" {
+	if (resp.Purpose == "wan" || resp.Purpose == "remote-user-vpn") && ipv6InterfaceType == "" {
 		ipv6InterfaceType = "none"
 	}
 
@@ -1312,6 +1374,11 @@ func resourceNetworkSetResourceData(resp *unifi.Network, d *schema.ResourceData,
 	// (the response value, or the one we generated and stored in state).
 	// The controller returns a null public key. wireguardPublicKey errors on an
 	// empty/short key, so the err==nil check already skips the no-key case.
+	remoteIPOverride := ""
+	if resp.VPNClientConfigurationRemoteIPOverrideEnabled {
+		remoteIPOverride = resp.VPNClientConfigurationRemoteIPOverride
+	}
+
 	wgPublicKey := resp.WireguardPublicKey
 	if wgPublicKey == "" {
 		wgPrivateKey := resp.XWireguardPrivateKey
@@ -1387,17 +1454,20 @@ func resourceNetworkSetResourceData(resp *unifi.Network, d *schema.ResourceData,
 		"wan_username":               resp.WANUsername,
 		"x_wan_password":             resp.XWANPassword,
 
-		"vpn_type":                               resp.VPNType,
-		"wireguard_interface":                    resp.WireguardInterface,
-		"wireguard_client_mode":                  resp.WireguardClientMode,
-		"wireguard_client_peer_ip":               resp.WireguardClientPeerIP,
-		"wireguard_client_peer_port":             resp.WireguardClientPeerPort,
-		"wireguard_client_peer_public_key":       resp.WireguardClientPeerPublicKey,
-		"wireguard_client_preshared_key_enabled": resp.WireguardClientPresharedKeyEnabled,
-		"wireguard_public_key":                   wgPublicKey,
-		"vpn_client_default_route":               resp.VPNClientDefaultRoute,
-		"vpn_client_pull_dns":                    resp.VPNClientPullDNS,
-		"uid_vpn_custom_routing":                 utils.CidrListZeroBased(resp.UidVPNCustomRouting),
+		"vpn_type":                                    resp.VPNType,
+		"wireguard_interface":                         resp.WireguardInterface,
+		"wireguard_client_mode":                       resp.WireguardClientMode,
+		"wireguard_client_peer_ip":                    resp.WireguardClientPeerIP,
+		"wireguard_client_peer_port":                  resp.WireguardClientPeerPort,
+		"wireguard_client_peer_public_key":            resp.WireguardClientPeerPublicKey,
+		"wireguard_client_preshared_key_enabled":      resp.WireguardClientPresharedKeyEnabled,
+		"wireguard_public_key":                        wgPublicKey,
+		"local_port":                                  resp.LocalPort,
+		"wireguard_local_wan_ip":                      resp.WireguardLocalWANIP,
+		"vpn_client_configuration_remote_ip_override": remoteIPOverride,
+		"vpn_client_default_route":                    resp.VPNClientDefaultRoute,
+		"vpn_client_pull_dns":                         resp.VPNClientPullDNS,
+		"uid_vpn_custom_routing":                      utils.CidrListZeroBased(resp.UidVPNCustomRouting),
 	}
 
 	// Write-only secrets: the controller may omit these on read. Only overwrite state when a
