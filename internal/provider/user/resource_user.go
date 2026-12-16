@@ -96,6 +96,14 @@ func ResourceUser() *schema.Resource {
 				Type:     schema.TypeString,
 				Optional: true,
 			},
+			"virtual_network_override_id": {
+				Description: "The ID of the network (VLAN) this client is placed in, overriding the network of the port or WLAN it " +
+					"connects through (\"Virtual Network Override\" in UniFi). An empty string turns the override off; when not " +
+					"set, UniFi's own value is kept.",
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
+			},
 			"blocked": {
 				Description: "When true, this client will be blocked from accessing the network. Useful for temporarily " +
 					"or permanently restricting network access for specific devices.",
@@ -230,6 +238,7 @@ func resourceUserGetResourceData(d *schema.ResourceData) *unifi.User {
 	networkID, _ := d.Get("network_id").(string)
 	blocked, _ := d.Get("blocked").(bool)
 	devIDOverride, _ := d.Get("dev_id_override").(int)
+	virtualNetworkOverrideID, _ := d.Get("virtual_network_override_id").(string)
 
 	return &unifi.User{
 		MAC:                   mac,
@@ -242,8 +251,10 @@ func resourceUserGetResourceData(d *schema.ResourceData) *unifi.User {
 		LocalDNSRecordEnabled: localDNSRecord != "",
 		NetworkID:             networkID,
 		// not sure if this matters/works
-		Blocked:       blocked,
-		DevIdOverride: devIDOverride,
+		Blocked:                       blocked,
+		DevIdOverride:                 devIDOverride,
+		VirtualNetworkOverrideEnabled: virtualNetworkOverrideID != "",
+		VirtualNetworkOverrideID:      virtualNetworkOverrideID,
 	}
 }
 
@@ -280,6 +291,13 @@ func resourceUserSetResourceData(resp *unifi.User, d *schema.ResourceData, site 
 		return diag.FromErr(err)
 	}
 	if err := d.Set("network_id", resp.NetworkID); err != nil {
+		return diag.FromErr(err)
+	}
+	virtualNetworkOverrideID := ""
+	if resp.VirtualNetworkOverrideEnabled {
+		virtualNetworkOverrideID = resp.VirtualNetworkOverrideID
+	}
+	if err := d.Set("virtual_network_override_id", virtualNetworkOverrideID); err != nil {
 		return diag.FromErr(err)
 	}
 	if err := d.Set("blocked", resp.Blocked); err != nil {

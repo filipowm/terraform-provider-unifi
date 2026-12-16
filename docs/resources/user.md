@@ -71,6 +71,7 @@ Use with caution as it can modify settings for devices already connected to your
 - `site` (String) The name of the UniFi site where this user should be managed. If not specified, the default site will be used.
 - `skip_forget_on_destroy` (Boolean) When false (default), the client will be 'forgotten' by the controller when this resource is destroyed. Set to true to keep the client's history in the controller after the resource is removed from Terraform. Defaults to `false`.
 - `user_group_id` (String) The ID of the user group this client belongs to. User groups can be used to apply common settings and restrictions to multiple clients.
+- `virtual_network_override_id` (String) The ID of the network (VLAN) this client is placed in, overriding the network of the port or WLAN it connects through ("Virtual Network Override" in UniFi). An empty string turns the override off; when not set, UniFi's own value is kept.
 
 ### Read-Only
 
