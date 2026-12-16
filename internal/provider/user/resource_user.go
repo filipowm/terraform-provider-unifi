@@ -7,6 +7,7 @@ import (
 	"github.com/filipowm/terraform-provider-unifi/internal/provider/utils"
 
 	"github.com/filipowm/go-unifi/unifi"
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -38,6 +39,7 @@ func ResourceUser() *schema.Resource {
 		ReadContext:   resourceUserRead,
 		UpdateContext: resourceUserUpdate,
 		DeleteContext: resourceUserDelete,
+		CustomizeDiff: resourceUserCustomizeDiff,
 		Importer: &schema.ResourceImporter{
 			StateContext: base.ImportSiteAndID,
 		},
@@ -186,6 +188,11 @@ func resourceUserCreate(ctx context.Context, d *schema.ResourceData, meta interf
 
 		req.ID = existing.ID
 		req.SiteID = existing.SiteID
+		// Taking over a client must not turn off a VLAN override the configuration says nothing about.
+		if _, set := configuredVirtualNetworkOverrideID(d.GetRawConfig()); !set {
+			req.VirtualNetworkOverrideEnabled = existing.VirtualNetworkOverrideEnabled
+			req.VirtualNetworkOverrideID = existing.VirtualNetworkOverrideID
+		}
 
 		// go-unifi v1.9.2's updateUser converts a successful-but-empty PUT response
 		// into unifi.ErrNotFound (see utils.ReReadOnUpdateNotFound / issue #98); re-read
@@ -226,6 +233,36 @@ func resourceUserCreate(ctx context.Context, d *schema.ResourceData, meta interf
 	}
 
 	return resourceUserSetResourceData(resp, d, site)
+}
+
+// configuredVirtualNetworkOverrideID returns virtual_network_override_id as the configuration sets it, and whether
+// the configuration sets it at all (an unknown value counts as set).
+func configuredVirtualNetworkOverrideID(config cty.Value) (string, bool) {
+	if config.IsNull() || !config.IsKnown() {
+		return "", false
+	}
+	v := config.GetAttr("virtual_network_override_id")
+	if v.IsNull() {
+		return "", false
+	}
+	if !v.IsKnown() {
+		return "", true
+	}
+	return v.AsString(), true
+}
+
+// resourceUserCustomizeDiff plans an explicit empty virtual_network_override_id. The SDK otherwise reads an empty
+// string in an Optional+Computed attribute as "not set" and keeps the old value, so the override could not be
+// turned off.
+func resourceUserCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	id, set := configuredVirtualNetworkOverrideID(d.GetRawConfig())
+	if !set || id != "" {
+		return nil
+	}
+	if old, _ := d.GetChange("virtual_network_override_id"); old == "" {
+		return nil
+	}
+	return d.SetNew("virtual_network_override_id", "")
 }
 
 func resourceUserGetResourceData(d *schema.ResourceData) *unifi.User {
