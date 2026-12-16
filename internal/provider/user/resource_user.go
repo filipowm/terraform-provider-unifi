@@ -7,6 +7,7 @@ import (
 	"github.com/filipowm/terraform-provider-unifi/internal/provider/utils"
 
 	"github.com/filipowm/go-unifi/unifi"
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -38,6 +39,7 @@ func ResourceUser() *schema.Resource {
 		ReadContext:   resourceUserRead,
 		UpdateContext: resourceUserUpdate,
 		DeleteContext: resourceUserDelete,
+		CustomizeDiff: resourceUserCustomizeDiff,
 		Importer: &schema.ResourceImporter{
 			StateContext: base.ImportSiteAndID,
 		},
@@ -95,6 +97,14 @@ func ResourceUser() *schema.Resource {
 					"when using VLANs or multiple networks.",
 				Type:     schema.TypeString,
 				Optional: true,
+			},
+			"virtual_network_override_id": {
+				Description: "The ID of the network (VLAN) this client is placed in, overriding the network of the port or WLAN it " +
+					"connects through (\"Virtual Network Override\" in UniFi). An empty string turns the override off; when not " +
+					"set, UniFi's own value is kept.",
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
 			},
 			"blocked": {
 				Description: "When true, this client will be blocked from accessing the network. Useful for temporarily " +
@@ -178,6 +188,11 @@ func resourceUserCreate(ctx context.Context, d *schema.ResourceData, meta interf
 
 		req.ID = existing.ID
 		req.SiteID = existing.SiteID
+		// Taking over a client must not turn off a VLAN override the configuration says nothing about.
+		if _, set := configuredVirtualNetworkOverrideID(d.GetRawConfig()); !set {
+			req.VirtualNetworkOverrideEnabled = existing.VirtualNetworkOverrideEnabled
+			req.VirtualNetworkOverrideID = existing.VirtualNetworkOverrideID
+		}
 
 		// go-unifi v1.9.2's updateUser converts a successful-but-empty PUT response
 		// into unifi.ErrNotFound (see utils.ReReadOnUpdateNotFound / issue #98); re-read
@@ -220,6 +235,36 @@ func resourceUserCreate(ctx context.Context, d *schema.ResourceData, meta interf
 	return resourceUserSetResourceData(resp, d, site)
 }
 
+// configuredVirtualNetworkOverrideID returns virtual_network_override_id as the configuration sets it, and whether
+// the configuration sets it at all (an unknown value counts as set).
+func configuredVirtualNetworkOverrideID(config cty.Value) (string, bool) {
+	if config.IsNull() || !config.IsKnown() {
+		return "", false
+	}
+	v := config.GetAttr("virtual_network_override_id")
+	if v.IsNull() {
+		return "", false
+	}
+	if !v.IsKnown() {
+		return "", true
+	}
+	return v.AsString(), true
+}
+
+// resourceUserCustomizeDiff plans an explicit empty virtual_network_override_id. The SDK otherwise reads an empty
+// string in an Optional+Computed attribute as "not set" and keeps the old value, so the override could not be
+// turned off.
+func resourceUserCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	id, set := configuredVirtualNetworkOverrideID(d.GetRawConfig())
+	if !set || id != "" {
+		return nil
+	}
+	if old, _ := d.GetChange("virtual_network_override_id"); old == "" {
+		return nil
+	}
+	return d.SetNew("virtual_network_override_id", "")
+}
+
 func resourceUserGetResourceData(d *schema.ResourceData) *unifi.User {
 	fixedIP, _ := d.Get("fixed_ip").(string)
 	localDNSRecord, _ := d.Get("local_dns_record").(string)
@@ -230,6 +275,7 @@ func resourceUserGetResourceData(d *schema.ResourceData) *unifi.User {
 	networkID, _ := d.Get("network_id").(string)
 	blocked, _ := d.Get("blocked").(bool)
 	devIDOverride, _ := d.Get("dev_id_override").(int)
+	virtualNetworkOverrideID, _ := d.Get("virtual_network_override_id").(string)
 
 	return &unifi.User{
 		MAC:                   mac,
@@ -242,8 +288,10 @@ func resourceUserGetResourceData(d *schema.ResourceData) *unifi.User {
 		LocalDNSRecordEnabled: localDNSRecord != "",
 		NetworkID:             networkID,
 		// not sure if this matters/works
-		Blocked:       blocked,
-		DevIdOverride: devIDOverride,
+		Blocked:                       blocked,
+		DevIdOverride:                 devIDOverride,
+		VirtualNetworkOverrideEnabled: virtualNetworkOverrideID != "",
+		VirtualNetworkOverrideID:      virtualNetworkOverrideID,
 	}
 }
 
@@ -280,6 +328,13 @@ func resourceUserSetResourceData(resp *unifi.User, d *schema.ResourceData, site 
 		return diag.FromErr(err)
 	}
 	if err := d.Set("network_id", resp.NetworkID); err != nil {
+		return diag.FromErr(err)
+	}
+	virtualNetworkOverrideID := ""
+	if resp.VirtualNetworkOverrideEnabled {
+		virtualNetworkOverrideID = resp.VirtualNetworkOverrideID
+	}
+	if err := d.Set("virtual_network_override_id", virtualNetworkOverrideID); err != nil {
 		return diag.FromErr(err)
 	}
 	if err := d.Set("blocked", resp.Blocked); err != nil {
