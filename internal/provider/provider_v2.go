@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"github.com/filipowm/terraform-provider-unifi/internal/provider/contentfilter"
+	"github.com/filipowm/terraform-provider-unifi/internal/provider/vpn"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -191,6 +193,8 @@ func (p *unifiProvider) Configure(ctx context.Context, req provider.ConfigureReq
 func (p *unifiProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		apgroup.NewAPGroupResource,
+		vpn.NewWireguardPeerResource,
+		contentfilter.NewContentFilterResource,
 		dns.NewDNSRecordResource,
 		firewall.NewFirewallZoneResource,
 		firewall.NewFirewallZonePolicyResource,
@@ -211,6 +215,7 @@ func (p *unifiProvider) Resources(_ context.Context) []func() resource.Resource 
 		settings.NewRsyslogdResource,
 		settings.NewSslInspectionResource,
 		settings.NewTeleportResource,
+		settings.NewMdnsResource,
 		settings.NewMgmtResource,
 		settings.NewUsgResource,
 		settings.NewUswResource,
