@@ -88,10 +88,37 @@ func ResourcePortForward() *schema.Resource {
 				Description: "The WAN interface to apply the port forwarding rule to. Valid values are:\n" +
 					"  * `wan` - Primary WAN interface\n" +
 					"  * `wan2` - Secondary WAN interface\n" +
-					"  * `both` - Both WAN interfaces",
+					"  * `both` - Both WAN interfaces\n" +
+					"  * `all` - All WAN interfaces, each with its own destination IP in `destination_ips`",
 				Type:         schema.TypeString,
 				Optional:     true,
-				ValidateFunc: validation.StringInSlice([]string{"wan", "wan2", "both"}, false),
+				ValidateFunc: validation.StringInSlice([]string{"wan", "wan2", "both", "all"}, false),
+			},
+			"destination_ips": {
+				Description: "The destination IP per WAN interface, used with `port_forward_interface` `all`. " +
+					"When not set, UniFi's own value is kept.",
+				Type:     schema.TypeList,
+				Optional: true,
+				Computed: true,
+				Elem: &schema.Resource{
+					Schema: map[string]*schema.Schema{
+						"interface": {
+							Description: "The WAN interface, e.g. `wan` or `wan2`.",
+							Type:        schema.TypeString,
+							Required:    true,
+						},
+						"destination_ip": {
+							Description: "The destination IP on that interface, or `any`.",
+							Type:        schema.TypeString,
+							Optional:    true,
+							Default:     "any",
+							ValidateFunc: validation.Any(
+								validation.StringInSlice([]string{"any"}, false),
+								validation.IsIPv4Address,
+							),
+						},
+					},
+				},
 			},
 			"protocol": {
 				Description: "The network protocol(s) this rule applies to. Valid values are:\n" +
@@ -152,16 +179,26 @@ func resourcePortForwardGetResourceData(d *schema.ResourceData) *unifi.PortForwa
 	proto, _ := d.Get("protocol").(string)
 	src, _ := d.Get("src_ip").(string)
 
+	var destinationIPs []unifi.PortForwardDestinationIPs
+	dips, _ := d.Get("destination_ips").([]interface{})
+	for _, raw := range dips {
+		m, _ := raw.(map[string]interface{})
+		iface, _ := m["interface"].(string)
+		ip, _ := m["destination_ip"].(string)
+		destinationIPs = append(destinationIPs, unifi.PortForwardDestinationIPs{Interface: iface, DestinationIP: ip})
+	}
+
 	return &unifi.PortForward{
-		DstPort:       dstPort,
-		Enabled:       enabled,
-		Fwd:           fwd,
-		FwdPort:       fwdPort,
-		Log:           log,
-		Name:          name,
-		PfwdInterface: pfwdInterface,
-		Proto:         proto,
-		Src:           src,
+		DestinationIPs: destinationIPs,
+		DstPort:        dstPort,
+		Enabled:        enabled,
+		Fwd:            fwd,
+		FwdPort:        fwdPort,
+		Log:            log,
+		Name:           name,
+		PfwdInterface:  pfwdInterface,
+		Proto:          proto,
+		Src:            src,
 	}
 }
 
@@ -188,6 +225,13 @@ func resourcePortForwardSetResourceData(resp *unifi.PortForward, d *schema.Resou
 		return diag.FromErr(err)
 	}
 	if err := d.Set("port_forward_interface", resp.PfwdInterface); err != nil {
+		return diag.FromErr(err)
+	}
+	destinationIPs := make([]map[string]interface{}, 0, len(resp.DestinationIPs))
+	for _, dip := range resp.DestinationIPs {
+		destinationIPs = append(destinationIPs, map[string]interface{}{"interface": dip.Interface, "destination_ip": dip.DestinationIP})
+	}
+	if err := d.Set("destination_ips", destinationIPs); err != nil {
 		return diag.FromErr(err)
 	}
 	if err := d.Set("protocol", resp.Proto); err != nil {

@@ -173,7 +173,39 @@ func (r *rsyslogdResource) ConfigValidators(_ context.Context) []resource.Config
 			path.MatchRoot("this_controller"),
 			path.MatchRoot("this_controller_encrypted_only"),
 		),
-		validators.RequiredTogetherIf(path.MatchRoot("enabled"), types.BoolValue(true), path.MatchRoot("contents"), path.MatchRoot("ip")),
+		rsyslogdRemoteServerValidator{},
+	}
+}
+
+// rsyslogdRemoteServerValidator requires a remote server (ip) and what to send (contents or log_all_contents) when
+// remote logging is enabled, unless the logs go to this controller only (this_controller).
+type rsyslogdRemoteServerValidator struct{}
+
+func (v rsyslogdRemoteServerValidator) Description(_ context.Context) string {
+	return "when enabled is true and this_controller is not true, ip and one of contents or log_all_contents must be set"
+}
+
+func (v rsyslogdRemoteServerValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v rsyslogdRemoteServerValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var m rsyslogdModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() || m.Enabled.IsUnknown() || !m.Enabled.ValueBool() {
+		return
+	}
+	if m.ThisController.IsUnknown() || m.ThisController.ValueBool() {
+		return
+	}
+	if m.IP.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("ip"), "Missing remote syslog server",
+			"ip must be set when enabled is true and this_controller is not true.")
+	}
+	// An unknown log_all_contents may still resolve to true, so the contents check waits for it.
+	if m.Contents.IsNull() && !m.LogAllContents.IsUnknown() && !m.LogAllContents.ValueBool() {
+		resp.Diagnostics.AddAttributeError(path.Root("contents"), "Missing remote syslog contents",
+			"contents or log_all_contents must be set when enabled is true and this_controller is not true.")
 	}
 }
 

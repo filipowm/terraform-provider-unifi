@@ -123,7 +123,7 @@ Optional:
 - `app_category_ids` (List of String) List of application category IDs.
 - `app_ids` (List of String) List of application IDs.
 - `ip_group_id` (String) ID of the source IP group.
-- `ips` (List of String) List of source IPs.
+- `ips` (List of String) List of IPv4 or IPv6 addresses or subnets in CIDR notation (e.g. `192.168.10.0/24`).
 - `match_opposite_ips` (Boolean) Whether to match opposite IPs.
 - `match_opposite_networks` (Boolean) Whether to match opposite networks.
 - `match_opposite_ports` (Boolean) Whether to match opposite ports.
@@ -145,7 +145,7 @@ Optional:
 
 - `client_macs` (List of String) List of client MAC addresses.
 - `ip_group_id` (String) ID of the source IP group.
-- `ips` (List of String) List of source IPs.
+- `ips` (List of String) List of IPv4 or IPv6 addresses or subnets in CIDR notation (e.g. `192.168.10.0/24`).
 - `mac` (String) Source MAC address.
 - `macs` (List of String) List of MAC addresses.
 - `match_opposite_ips` (Boolean) Whether to match opposite IPs.

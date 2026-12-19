@@ -46,7 +46,7 @@ func mergedTargetAttributes(additional map[string]schema.Attribute) map[string]s
 			Optional:            true,
 		},
 		"ips": schema.ListAttribute{
-			MarkdownDescription: "List of source IPs.",
+			MarkdownDescription: "List of IPv4 or IPv6 addresses or subnets in CIDR notation (e.g. `192.168.10.0/24`).",
 			Optional:            true,
 			ElementType:         types.StringType,
 			Validators: []validator.List{
@@ -54,6 +54,7 @@ func mergedTargetAttributes(additional map[string]schema.Attribute) map[string]s
 					stringvalidator.Any(
 						validators.IPv4(),
 						validators.IPv6(),
+						validators.CIDR(),
 					),
 				),
 			},
