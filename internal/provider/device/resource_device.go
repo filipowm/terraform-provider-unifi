@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -109,14 +110,13 @@ func ResourceDevice() *schema.Resource {
 					"everything\", not \"trunk nothing\".",
 				Type:     schema.TypeSet,
 				Optional: true,
-				// Key set identity by port `number` only (see portOverrideSetHash):
-				// the controller auto-populates/echoes per-port VLAN fields
-				// (e.g. setting_preference or a native VLAN) on override entries
-				// the user never declared them on. Hashing the whole element would
-				// let such an echo change an element's identity and churn the set
-				// (perpetual add/remove diff). Combined with the Optional+Computed
-				// VLAN attributes below, an undeclared field reads back the
-				// controller value without producing a diff.
+				// Set identity covers every attribute (see portOverrideSetHash), so an
+				// edit inside a block changes its hash and shows up in the plan: the
+				// SDK only diffs the fields of set elements whose hashes differ.
+				// Controller-echoed VLAN fields (e.g. setting_preference or a native
+				// VLAN on a port that doesn't declare them) are kept out of state by
+				// the read path instead (portOverridesFromDevice), so they can't churn
+				// the set.
 				Set: portOverrideSetHash,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
@@ -614,7 +614,7 @@ func resourceDeviceRead(ctx context.Context, d *schema.ResourceData, meta interf
 }
 
 func resourceDeviceSetResourceData(resp *unifi.Device, d *schema.ResourceData, site string) diag.Diagnostics {
-	portOverrides := setFromPortOverrides(resp.PortOverrides)
+	portOverrides := portOverridesFromDevice(resp.PortOverrides, d)
 
 	values := map[string]interface{}{
 		"site":                site,
@@ -677,18 +677,63 @@ func radioSetHash(v interface{}) int {
 	return schema.HashString(name)
 }
 
-// portOverrideSetHash keys the `port_override` set by port `number` only, so the
-// controller echoing/auto-populating per-port fields (e.g. setting_preference or
-// a native VLAN) on an entry the user didn't declare them on does not change the
-// element's set identity and churn the set. Together with the Optional+Computed
-// VLAN attributes, an undeclared field reads back the controller value without a
-// perpetual add/remove diff. `number` is Required and unique per port
-// (setToPortOverrides already dedupes by PortIDX), so it is a sound stable key.
-// Mirrors the radioSetHash precedent.
+// portOverrideSetHash keys the `port_override` set by every attribute of the
+// block. The SDK compares sets by element hash and only diffs the fields of
+// elements whose hashes differ, so a number-only key made any edit inside a
+// block (name, poe_mode, forward, native network, ...) plan as no change
+// (#199, and paultyng#121 before it). Including all attributes means an edit
+// shows as the block being replaced.
+//
+// That alone would let the controller's echoed values churn the set (a VLAN
+// field the user never declared reads back non-empty, so state and config hash
+// differently). portOverridesFromDevice prevents that by surfacing a VLAN
+// field only when the port's prior state already holds it.
 func portOverrideSetHash(v interface{}) int {
 	m, _ := v.(map[string]interface{})
+	var b strings.Builder
 	number, _ := m["number"].(int)
-	return schema.HashInt(number)
+	fmt.Fprintf(&b, "%d|", number)
+	for _, k := range []string{"name", "port_profile_id", "op_mode", "poe_mode"} {
+		s, _ := m[k].(string)
+		// op_mode defaults to "switch" in the schema: config carries the default,
+		// a value built without it (or read back empty) doesn't, and both mean the same.
+		if k == "op_mode" && s == "" {
+			s = "switch"
+		}
+		fmt.Fprintf(&b, "%s=%s|", k, s)
+	}
+	aggregate, _ := m["aggregate_num_ports"].(int)
+	fmt.Fprintf(&b, "aggregate_num_ports=%d|", aggregate)
+	for _, k := range portOverrideVLANStringFields {
+		s, _ := m[k].(string)
+		fmt.Fprintf(&b, "%s=%s|", k, s)
+	}
+	// The SDK hands this either a *schema.Set (state, config) or a plain list
+	// (a value passed to d.Set), and both must hash the same.
+	var ids []string
+	switch v := m["excluded_network_ids"].(type) {
+	case *schema.Set:
+		if v != nil {
+			ids, _ = utils.SetToStringSlice(v)
+		}
+	case []interface{}:
+		for _, id := range v {
+			if s, ok := id.(string); ok {
+				ids = append(ids, s)
+			}
+		}
+	case []string:
+		ids = append(ids, v...)
+	}
+	sort.Strings(ids)
+	fmt.Fprintf(&b, "excluded_network_ids=%s|", strings.Join(ids, ","))
+	return schema.HashString(b.String())
+}
+
+// portOverrideVLANStringFields are the Optional+Computed string attributes the
+// controller may fill in on a port that doesn't declare them.
+var portOverrideVLANStringFields = []string{
+	"native_networkconf_id", "tagged_vlan_mgmt", "forward", "voice_networkconf_id", "setting_preference",
 }
 
 // radiosFromDevice returns radio state for only the bands the user manages
@@ -811,10 +856,36 @@ func setToPortOverrides(set *schema.Set) ([]unifi.DevicePortOverrides, error) {
 	return pos, nil
 }
 
-func setFromPortOverrides(pos []unifi.DevicePortOverrides) []map[string]interface{} {
+// portOverridesFromDevice turns the device's port overrides into state. For a
+// port already in state it surfaces the Optional+Computed VLAN fields only where the
+// prior state holds a value: those are the ones the user declared (or that an
+// import brought in), so a field the controller merely echoes stays empty, as
+// in config, and can't change the element's hash (portOverrideSetHash). Drift
+// on a declared field is still read back. A port not in state yet (import, or
+// one set outside Terraform) gets every field, as before.
+func portOverridesFromDevice(pos []unifi.DevicePortOverrides, d *schema.ResourceData) []map[string]interface{} {
+	prior := map[int]map[string]interface{}{}
+	if set, ok := d.Get("port_override").(*schema.Set); ok && set != nil {
+		for _, item := range set.List() {
+			m, _ := item.(map[string]interface{})
+			number, _ := m["number"].(int)
+			prior[number] = m
+		}
+	}
 	list := make([]map[string]interface{}, 0, len(pos))
 	for _, po := range pos {
-		list = append(list, fromPortOverride(po))
+		m := fromPortOverride(po)
+		if p, ok := prior[po.PortIDX]; ok {
+			for _, k := range portOverrideVLANStringFields {
+				if s, _ := p[k].(string); s == "" {
+					m[k] = ""
+				}
+			}
+			if set, ok := p["excluded_network_ids"].(*schema.Set); !ok || set == nil || set.Len() == 0 {
+				m["excluded_network_ids"] = utils.StringSliceToSet(nil)
+			}
+		}
+		list = append(list, m)
 	}
 	return list
 }
